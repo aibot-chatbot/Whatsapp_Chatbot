@@ -195,6 +195,15 @@ def restore_bot(bot_id, company_id):
     return rows[0] if rows else None
 
 
+def restore_paid_plan_bot(bot_id, company_id, plan, fallback_provider, fallback_model):
+    response = supabase.rpc("restore_paid_plan_bot", {
+        "p_bot_id": bot_id, "p_company_id": company_id, "p_plan": plan,
+        "p_fallback_provider": fallback_provider, "p_fallback_model": fallback_model,
+    }).execute()
+    rows = response.data or []
+    return rows[0] if rows else None
+
+
 def permanently_delete_archived_chatbot_rpc(bot_id, company_id, confirm_bot_name):
     response = supabase.rpc(
         "permanently_delete_archived_chatbot",

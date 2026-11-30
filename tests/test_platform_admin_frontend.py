@@ -456,3 +456,200 @@ class TestSuperAdminSafetyFlags(unittest.TestCase):
                        'params.set("category", config.category)',
                        'platformFetch("/safety-flags?" + params.toString(), config.signal)'):
             self.assertIn(marker, method)
+
+
+class TestSuperAdminAiModels(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.portal = read(PORTAL)
+        cls.admin_portal = read(FRONTEND / "assets" / "js" / "admin-portal.js")
+        cls.ai_models = read(FRONTEND / "assets" / "js" / "ai-models-admin.js")
+        cls.ai_css = read(FRONTEND / "assets" / "css" / "ai-models-admin.css")
+        cls.superadmin_css = read(FRONTEND / "assets" / "css" / "superadmin-portal.css")
+
+    def test_route_and_module_gate_follow_portal_conventions(self):
+        self.assertIn('["ai-models", "AI models", "settings", ""]', self.portal)
+        self.assertIn('id !== "api-keys" || identity?.platform_role === "super_admin"', self.portal)
+        self.assertIn(
+            'id !== "ai-models" || identity?.platform_role === "super_admin" || identity?.modules?.ai_models === true',
+            self.portal,
+        )
+        self.assertIn('if (route === "ai-models") {', self.portal)
+        self.assertIn('if (!canManageAiModels()) handleAuthorization({ category: "access_denied" });', self.portal)
+        self.assertIn(
+            'else AiModelsAdmin.mount($("#main"), { toast, onAuthError: kind => handleAuthorization({ category: kind }) });',
+            self.portal,
+        )
+        self.assertIn('if (route !== "ai-models" && window.AiModelsAdmin) AiModelsAdmin.unmount();', self.portal)
+        self.assertIn('AiModelsAdmin.isDirty()', self.portal)
+
+    def test_admin_portal_gates_ai_models_by_module_and_mounts_shared_screen(self):
+        for marker in (
+            "['ai-models','AI models','models','ai_models']",
+            "models:'<rect",
+            "navItems.filter(item=>!item[3]||can(item[3]))",
+            "const module=navItems.find(item=>item[0]===r.page)?.[3];if(module&&!can(module))",
+            "'ai-models':aiModelsPage",
+            "AiModelsAdmin.mount($('#ai-models-root'),{toast,onAuthError:kind=>blockAccess({category:kind})})",
+            "AiModelsAdmin.unmount()",
+            "['billing','support','customers','ai_models']",
+        ):
+            self.assertIn(marker, self.admin_portal)
+
+    def test_both_portal_pages_load_ai_models_assets_before_portal_script(self):
+        for page in PAGES:
+            html = read(page)
+            portal_css = f"assets/css/{page.stem}-portal.css"
+            portal_js = f"assets/js/{page.stem}-portal.js"
+            self.assertIn("assets/css/ai-models-admin.css", html)
+            self.assertIn("assets/js/ai-models-admin.js", html)
+            self.assertLess(html.index(portal_css), html.index("assets/css/ai-models-admin.css"))
+            self.assertLess(html.index("assets/css/ai-models-admin.css"), html.index("assets/css/app-preferences.css"))
+            self.assertLess(html.index("assets/js/auth.js"), html.index("assets/js/ai-models-admin.js"))
+            self.assertLess(html.index("assets/js/platform-admin-api.js"), html.index("assets/js/ai-models-admin.js"))
+            self.assertLess(html.index("assets/js/ai-models-admin.js"), html.index(portal_js))
+
+    def test_superadmin_portal_no_longer_contains_moved_ai_models_code(self):
+        self.assertLessEqual(len(self.portal.splitlines()), 800)
+        self.assertLessEqual(len(self.ai_models.splitlines()), 800)
+        for moved in (
+            "AI_EDITABLE_PLANS",
+            "aiModelsApi",
+            "aiModelsRequest",
+            "aiModelsView",
+            "renderAiPlanCard",
+            "openAiCatalogDrawer",
+            "saveAiPlan",
+            "reloadAiPlansAfterSave",
+            "renderAiPreviewSummary",
+            "aiModelsState",
+        ):
+            self.assertNotIn(moved, self.portal)
+        for moved_css in (".ai-plans-grid", ".ai-plan-card"):
+            self.assertNotIn(moved_css, self.superadmin_css)
+            self.assertIn(moved_css, self.ai_css)
+        for shared_css in (".ai-picker-dialog", ".ai-confirm-dialog", "var(--text,var(--ink))", "var(--raised,var(--canvas))"):
+            self.assertIn(shared_css, self.ai_css)
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b", self.ai_css))
+
+    def test_uses_all_four_ai_models_endpoints_via_authenticated_fetch(self):
+        for marker in (
+            'window.AiModelsAdmin = Object.freeze({ mount, unmount, isDirty });',
+            'authenticatedFetch(url,',
+            '"/api/platform-admin/ai-models/plans"',
+            '"/api/platform-admin/ai-models/openrouter-catalog"',
+            '`/api/platform-admin/ai-models/plans/${encodeURIComponent(planCode)}/preview`',
+            'method: "POST"',
+            '`/api/platform-admin/ai-models/plans/${encodeURIComponent(planCode)}`',
+            'method: "PUT"',
+            'new AbortController()',
+        ):
+            self.assertIn(marker, self.ai_models)
+
+    def test_team_and_permissions_include_ai_models_module(self):
+        for marker in (
+            '{ key: "ai_models", label: "AI models", shortLabel: "AI models"',
+            'staffModuleKeys.filter(key => item.modules?.[key] === true).map(key => staffModuleNames[key])',
+            'STAFF_MODULES.map(({ key, label, description }) =>',
+            'const modules = Object.fromEntries(staffModuleKeys.map(key => [key, role === "super_admin" || $(`#module-${key}`).checked]));',
+            'if (event.target.id === "staff-role") staffModuleKeys.forEach(',
+        ):
+            self.assertIn(marker, self.portal)
+
+    def test_screen_escapes_api_strings_uses_native_dialogs_and_has_no_inline_handlers(self):
+        for marker in (
+            'esc(',
+            'document.createElement("dialog")',
+            'setAttribute("aria-labelledby"',
+            '.showModal()',
+            'addEventListener("cancel"',
+            'AI_REASON_MIN = 3, AI_REASON_MAX = 500',
+            'reason.length < AI_REASON_MIN || reason.length > AI_REASON_MAX',
+            'confirm_bot_moves: expectedMoves',
+            'error?.status === 409 && error?.code === "bot_moves_changed"',
+            'error?.status === 503 || error?.code === "openrouter_catalog_unavailable"',
+            '"ai-retry-catalog", "Retry"',
+            'AI_MODEL_MIN = 1, AI_MODEL_MAX = 6',
+            'per 1M tokens in/out',
+        ):
+            self.assertIn(marker, self.ai_models)
+        self.assertIsNone(re.search(r"\bon(?:click|change|input|submit|keydown)\s*=", self.ai_models, re.I))
+        for forbidden in (
+            "localStorage",
+            "sessionStorage.setItem",
+            "console.",
+            "PlatformAdminShell",
+            "confirmAction(",
+            "routeInfo(",
+            "details(",
+        ):
+            self.assertNotIn(forbidden, self.ai_models)
+
+    def test_admin_portal_guards_dirty_ai_models_lists_module_and_blocks_ctrl_k_on_open_dialog(self):
+        hashchange = self.admin_portal.split("window.addEventListener('hashchange',", 1)[1].split(
+            "window.addEventListener('beforeunload',", 1
+        )[0]
+        beforeunload = self.admin_portal.split("window.addEventListener('beforeunload',", 1)[1].split(
+            "window.addEventListener('pagehide',", 1
+        )[0]
+        for marker in (
+            "window.AiModelsAdmin?.isDirty()",
+            "history.replaceState(null,'',state.acceptedHash)",
+            "Discard changes and leave?",
+            "Your unsaved edits will be lost.",
+            "Unsaved AI model changes",
+            "Leave page",
+            'data-action="leave-page"',
+        ):
+            self.assertIn(marker, hashchange)
+        self.assertIn("case 'leave-page':", self.admin_portal)
+        self.assertIn("window.AiModelsAdmin?.isDirty()", beforeunload)
+        self.assertIn("event.preventDefault();event.returnValue='';", beforeunload)
+
+        profile = self.admin_portal.split("function profilePage()", 1)[1].split("function toast(", 1)[0]
+        self.assertIn("['ai_models','AI models','Paid-plan model lineups and bot move previews.']", profile)
+        denied = self.admin_portal.split("function accessDenied()", 1)[1].split("function loading()", 1)[0]
+        self.assertIn("Billing, Help Desk, Customer Management, and AI models separately.", denied)
+
+        keydown = self.admin_portal.split("document.addEventListener('keydown',", 1)[1].split(
+            "window.addEventListener('hashchange',", 1
+        )[0]
+        self.assertIn("if(!document.querySelector('dialog[open]'))globalSearch();", keydown)
+        self.assertNotIn("!$('#dialog').open", keydown)
+
+    def test_conflict_repreview_invalidates_preview_and_disables_submit_before_await(self):
+        handler = self.ai_models.split("function makeSaveConfirmHandler(", 1)[1].split("async function savePlan(", 1)[0]
+        self.assertIn("if (!activePreview) return { keepOpen: true };", handler)
+        conflict = handler.split('error?.status === 409 && error?.code === "bot_moves_changed"', 1)[1]
+        await_preview = 'await runRequest("preview",'
+        self.assertLess(conflict.index("activePreview = null;"), conflict.index(await_preview))
+        self.assertLess(conflict.index("setConfirmSubmitDisabled(true);"), conflict.index(await_preview))
+        self.assertLess(conflict.index(await_preview), conflict.index("activePreview = freshPreview;"))
+        self.assertLess(conflict.index("activePreview = freshPreview;"), conflict.index("setConfirmSubmitDisabled(false);"))
+        helper = self.ai_models.split("function setConfirmSubmitDisabled(", 1)[1].split("function openConfirmDialog(", 1)[0]
+        self.assertIn("submitBtn.disabled = disabled;", helper)
+        self.assertIn("submitBtn.dataset.aiWasDisabled = String(disabled);", helper)
+        submit = self.ai_models.split("async function onConfirmSubmit(", 1)[1].split("function clearPickerContent(", 1)[0]
+        self.assertIn("if (!pendingConfirm || mutating || submitBtn?.disabled) return;", submit)
+
+    def test_auth_errors_delegate_to_on_auth_error_callback_with_inline_fallback(self):
+        mount = self.ai_models.split("function mount(", 1)[1]
+        self.assertIn('onAuthErrorFn = typeof options?.onAuthError === "function" ? options.onAuthError : null;', mount)
+        auth_helpers = self.ai_models.split("function authErrorKind(", 1)[1].split("function errorText(", 1)[0]
+        for marker in (
+            'error?.status === 401 || error?.category === "unauthenticated") return "unauthenticated"',
+            'error?.status === 403 || error?.category === "access_denied") return "access_denied"',
+            'if (!kind || typeof callback !== "function") return false;',
+            "callback(kind);",
+        ):
+            self.assertIn(marker, auth_helpers)
+        self.assertEqual(self.ai_models.count("if (handleAuthError(error)) return;"), 5)
+        for fn_start, fn_end, inline_marker in (
+            ("async function loadPlans()", "function renderCatalogRows(", "errorPanelHtml("),
+            ("async function openPickerDialog(", "function addCatalogModelToPlan(", "errorPanelHtml("),
+            ("async function reloadPlansAfterSave(", "function setConfirmSubmitDisabled(", "paintPlanCard("),
+            ("async function savePlan(", "function reorderModel(", "state.errors.set(planCode, message)"),
+            ("async function onConfirmSubmit(", "function clearPickerContent(", "if (error?.status === 429) errorNode.textContent ="),
+        ):
+            body = self.ai_models.split(fn_start, 1)[1].split(fn_end, 1)[0]
+            self.assertLess(body.index("if (handleAuthError(error)) return;"), body.index(inline_marker))

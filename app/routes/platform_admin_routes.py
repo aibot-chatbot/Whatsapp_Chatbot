@@ -6,6 +6,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from app.decorators.platform_admin_decorator import platform_admin_required
 from app.rate_limit import limiter, user_rate_limit_key
+from app.services import ai_model_admin_service
 from app.services import openrouter_key_service
 from app.services import platform_admin_help_article_service
 from app.services import platform_admin_service
@@ -42,6 +43,8 @@ STAFF_COMMON_ENDPOINTS = {
     "create_approval_request",
 }
 STAFF_MODULE_ENDPOINTS = {
+    **dict.fromkeys(("ai_model_plans", "openrouter_model_catalog", "preview_ai_model_plan",
+                    "save_ai_model_plan"), "ai_models"),
     **dict.fromkeys(("billing_overview", "billing_companies", "company_subscription",
                     "company_subscription_history", "company_ai_credit_usage",
                     "company_ai_credit_transactions", "company_billing_orders",
@@ -97,6 +100,28 @@ def operations_overview():
 @platform_admin_bp.get("/openrouter-keys")
 def openrouter_keys():
     return _execute(openrouter_key_service.list_admin_keys)
+
+
+@platform_admin_bp.get("/ai-models/plans")
+def ai_model_plans():
+    return _execute(ai_model_admin_service.get_plans)
+
+
+@platform_admin_bp.get("/ai-models/openrouter-catalog")
+def openrouter_model_catalog():
+    return _execute(ai_model_admin_service.get_openrouter_catalog)
+
+
+@platform_admin_bp.post("/ai-models/plans/<plan_code>/preview")
+@limiter.limit(lambda: current_app.config.get("RATELIMIT_RETRY", "5/minute"), key_func=user_rate_limit_key)
+def preview_ai_model_plan(plan_code):
+    return _execute(lambda: ai_model_admin_service.preview_plan(plan_code, request.get_json(silent=True)))
+
+
+@platform_admin_bp.put("/ai-models/plans/<plan_code>")
+@limiter.limit(lambda: current_app.config.get("RATELIMIT_RETRY", "5/minute"), key_func=user_rate_limit_key)
+def save_ai_model_plan(plan_code):
+    return _execute(lambda: ai_model_admin_service.save_plan(_actor_id(), plan_code, request.get_json(silent=True)))
 
 
 @platform_admin_bp.post("/openrouter-keys")

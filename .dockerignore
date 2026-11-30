@@ -15,6 +15,7 @@
 !app/database/agent_action_repository.py
 !app/database/ai_credit_repository.py
 !app/database/ai_credit_topup_order_repository.py
+!app/database/ai_plan_model_repository.py
 !app/database/ai_usage_repository.py
 !app/database/analysis_repository.py
 !app/database/analytics_repository.py
@@ -133,6 +134,7 @@
 !app/services/ai_credit_topup_checkout_service.py
 !app/services/ai_credit_topup_order_service.py
 !app/services/ai_gateway.py
+!app/services/ai_model_admin_service.py
 !app/services/ai_router.py
 !app/services/ai_search_service.py
 !app/services/analysis_export_service.py
@@ -279,6 +281,7 @@
 !deploy/agent-automation/langflow/components/agent_analysis/model_step.py
 !deploy/agent-automation/worker.Dockerfile
 !frontend/assets/css/admin-portal.css
+!frontend/assets/css/ai-models-admin.css
 !frontend/assets/css/analysis.css
 !frontend/assets/css/app-preferences.css
 !frontend/assets/css/auth-volleo.css
@@ -307,6 +310,7 @@
 !frontend/assets/css/team.css
 !frontend/assets/css/whatsapp-preview.css
 !frontend/assets/js/admin-portal.js
+!frontend/assets/js/ai-models-admin.js
 !frontend/assets/js/analysis-layout.js
 !frontend/assets/js/analysis-tuition.js
 !frontend/assets/js/analysis.js

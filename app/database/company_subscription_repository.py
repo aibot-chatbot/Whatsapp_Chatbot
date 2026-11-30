@@ -32,6 +32,12 @@ def _now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+def current_subscriptions_first(query):
+    """Use the same eligibility and tie-breaker for reply access and plan edits."""
+    return (query.in_("status", ["trialing", "active", "past_due"])
+            .order("created_at", desc=True).order("id", desc=True))
+
+
 def get_company_subscription(company_id):
     """Fetch the current active subscription for a company.
 
@@ -45,16 +51,8 @@ def get_company_subscription(company_id):
     if not company_id:
         raise ValueError("Company ID is required")
 
-    response = (
-        supabase
-        .table(TABLE_NAME)
-        .select("*")
-        .eq("company_id", company_id)
-        .in_("status", ["trialing", "active", "past_due"])
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
-    )
+    query = supabase.table(TABLE_NAME).select("*").eq("company_id", company_id)
+    response = current_subscriptions_first(query).limit(1).execute()
 
     rows = response.data or []
     return rows[0] if rows else None

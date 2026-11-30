@@ -93,7 +93,21 @@ def _resource_id_positive_integer_string(value):
         raise ValueError("resource_id must be a positive integer string")
 
 
+def _resource_id_paid_plan(value):
+    if value not in ("essential", "advanced", "pro"):
+        raise ValueError("resource_id must be a paid plan code")
+
+
 AUDIT_EVENT_SCHEMAS = {
+    "ai_models.plan_updated": {
+        "resource_type": "ai_plan_models",
+        "resource_id": _resource_id_paid_plan,
+        "required_metadata": {"outcome", "endpoint", "http_method", "plan", "added",
+                              "removed", "default", "bots_moved", "reason"},
+        "optional_metadata": set(),
+        "outcomes": {"success"}, "http_methods": {"PUT"},
+        "endpoint": "/api/platform-admin/ai-models/plans/<plan_code>",
+    },
     "platform_admin.identity.read": {
         "resource_type": "platform_admin",
         "resource_id": _resource_id_positive_integer_string,
@@ -989,6 +1003,18 @@ def validate_audit_event(
         raise ValueError("Audit metadata must be a JSON object")
     _validate_metadata_keys(metadata)
     _validate_metadata_schema(action, schema, metadata)
+    if action == "ai_models.plan_updated":
+        _exact_string(metadata["plan"], "plan", resource_id)
+        _non_negative_integer(metadata["bots_moved"], "bots_moved")
+        reason = metadata["reason"]
+        if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 500:
+            raise ValueError("Invalid model change reason")
+        for key in ("added", "removed"):
+            if not isinstance(metadata[key], list) or len(metadata[key]) > 6:
+                raise ValueError("Invalid model change list")
+        for model_id in [metadata["default"], *metadata["added"], *metadata["removed"]]:
+            if not isinstance(model_id, str) or not re.fullmatch(r"(openai|anthropic|google)/[a-z0-9][a-z0-9._:-]{1,80}", model_id):
+                raise ValueError("Invalid model ID in audit metadata")
     try:
         canonical = json.dumps(
             metadata, sort_keys=True, separators=(",", ":"),

@@ -42,9 +42,18 @@ const navigation = [
   ["support", "Help Desk", "support", ""], ["approvals", "Approvals", "approvals", "Administration"],
   ["team", "Team & permissions", "team", ""], ["help", "Help articles", "book", ""],
   ["api-keys", "API keys", "lock", ""],
+  ["ai-models", "AI models", "settings", ""],
   ["safety", "Safety flags", "shield", ""], ["activity", "Activity log", "activity", ""], ["settings", "Settings", "settings", ""]
 ];
 const labels = Object.fromEntries(navigation.map(([id, name]) => [id, name]));
+const STAFF_MODULES = [
+  { key: "billing", label: "Billing", shortLabel: "Billing", description: "View payment records and check stored status." },
+  { key: "support", label: "Help Desk", shortLabel: "Support", description: "Work support cases, replies and internal notes." },
+  { key: "customers", label: "Customer Management", shortLabel: "Customers", description: "View permitted customer summaries." },
+  { key: "ai_models", label: "AI models", shortLabel: "AI models", description: "Choose AI models for paid plans and review bot moves." }
+];
+const staffModuleKeys = STAFF_MODULES.map(item => item.key);
+const staffModuleNames = Object.fromEntries(STAFF_MODULES.map(item => [item.key, item.shortLabel]));
 const pageSize = 25;
 let identity = null, listData = null, listRows = [], detailData = null;
 let viewSequence = 0, detailSequence = 0, detailOpener = null, confirmation = null, toastTimer;
@@ -102,6 +111,7 @@ function handleAuthorization(error) {
   if (error?.category === "aborted") return true;
   if (["unauthenticated", "access_denied"].includes(error?.category)) {
     stopKeyRefresh();
+    if (window.AiModelsAdmin) AiModelsAdmin.unmount();
     identity = null; dirty = false; confirmation = null; listRows = []; listData = null; detailData = null; routeSearch.clear(); clearTimeout(searchTimer);
     $("#global-search").value = ""; $("#global-clear").hidden = true;
     $("#confirm-reason").value = ""; $("#confirm-summary").textContent = ""; $("#detail-title").textContent = ""; $("#toast").hidden = true;
@@ -110,9 +120,12 @@ function handleAuthorization(error) {
   }
   return false;
 }
+function canManageAiModels(current = identity) {
+  return current?.platform_role === "super_admin" || current?.modules?.ai_models === true;
+}
 function renderNavigation() {
   const current = routeInfo().route;
-  const visible = navigation.filter(([id]) => id !== "api-keys" || identity?.platform_role === "super_admin");
+  const visible = navigation.filter(([id]) => (id !== "api-keys" || identity?.platform_role === "super_admin") && (id !== "ai-models" || identity?.platform_role === "super_admin" || identity?.modules?.ai_models === true));
   $("#navigation").innerHTML = visible.map(([id, name, symbol, section]) => `${section ? `<p class="nav-section-label">${section}</p>` : ""}<a class="nav-item ${id === current ? "active" : ""}" href="#${id}" ${id === current ? 'aria-current="page"' : ""}>${icon(symbol)}<span>${name}</span></a>`).join("");
 }
 function toast(message) {
@@ -215,7 +228,7 @@ function renderRows(route, items) {
   if (route === "support") { items = items.map(item => ({ ...item, id: item.id ?? item.request_id })); return [["Case", "Company", "Status", "Priority", "Updated", ""], items.map(item => `<tr><td>${button(routeInfo().params.get("tab") === "incoming" ? "incoming" : "ticket", item.title || item.subject || `Request ${item.id}`, item.id, "text-button")}</td><td>${esc(item.company?.company_name || `Company ${item.company_id}`)}</td><td>${badge(item.status)}</td><td>${badge(item.priority || item.category)}</td><td>${esc(date(item.updated_at || item.created_at))}</td><td>${button(routeInfo().params.get("tab") === "incoming" ? "incoming" : "ticket", "Open", item.id, "text-button")}</td></tr>`)];
   }
   if (route === "approvals") return [["Request", "Company", "Requested by", "Status", "Submitted", ""], items.map(item => `<tr><td>${button("approval", titleCase(item.type), item.id, "text-button")}</td><td>${esc(item.company_name || `Company ${item.company_id}`)}</td><td>${esc(item.requested_by_email || `Staff ${item.requester_platform_admin_user_id}`)}</td><td>${badge(item.status)}</td><td>${esc(date(item.created_at))}</td><td>${button("approval", "Review", item.id, "text-button")}</td></tr>`)];
-  if (route === "team") return [["Team member", "Role", "Assigned modules", "Access", "Last activity", ""], items.map(item => `<tr><td><strong>${esc(item.user_full_name || item.user_email || `User ${item.user_id}`)}</strong><small class="cell-secondary">${esc(item.user_email)}</small></td><td>${esc(titleCase(item.platform_role))}</td><td>${item.platform_role === "super_admin" ? "All modules" : esc(["billing", "support", "customers"].filter(key => item.modules?.[key] === true).map(titleCase).join(", ") || "None assigned")}</td><td>${badge(item.is_active ? "active" : "inactive")}</td><td>${esc(date(item.recent_platform_admin_activity_at))}</td><td>${button("permissions", "Edit access", item.platform_admin_user_id, "text-button")}</td></tr>`)];
+  if (route === "team") return [["Team member", "Role", "Assigned modules", "Access", "Last activity", ""], items.map(item => `<tr><td><strong>${esc(item.user_full_name || item.user_email || `User ${item.user_id}`)}</strong><small class="cell-secondary">${esc(item.user_email)}</small></td><td>${esc(titleCase(item.platform_role))}</td><td>${item.platform_role === "super_admin" ? "All modules" : esc(staffModuleKeys.filter(key => item.modules?.[key] === true).map(key => staffModuleNames[key]).join(", ") || "None assigned")}</td><td>${badge(item.is_active ? "active" : "inactive")}</td><td>${esc(date(item.recent_platform_admin_activity_at))}</td><td>${button("permissions", "Edit access", item.platform_admin_user_id, "text-button")}</td></tr>`)];
   if (route === "help") return [["Article", "Category", "Status", "Updated", ""], items.map(item => `<tr><td>${button("article", item.title, item.id, "text-button")}</td><td>${esc(titleCase(item.category))}</td><td>${badge(item.is_published ? "published" : "draft")}</td><td>${esc(date(item.updated_at))}</td><td>${button("edit-article", "Edit", item.id, "text-button")}</td></tr>`)];
   return [["Event", "Resource", "Actor", "Recorded", ""], items.map(item => `<tr><td>${esc(item.action)}</td><td>${esc(item.resource_type)} <span class="number">${esc(item.resource_id)}</span></td><td>${esc(item.actor_user_id ?? item.platform_admin_user_id ?? "Not available")}</td><td>${esc(date(item.created_at))}</td><td>${button("event", "Details", item.id, "text-button")}</td></tr>`)];
 }
@@ -311,11 +324,17 @@ async function render() {
   if (!identity) return;
   const sequence = ++viewSequence, { route, params } = routeInfo();
   renderNavigation(); listData = null; listRows = [];
+  if (route !== "ai-models" && window.AiModelsAdmin) AiModelsAdmin.unmount();
   const descriptions = { payments: "Review payment records and investigate customer billing.", customers: "Account summaries, subscriptions, and support history.", subscriptions: "Plans, renewal periods, and subscription status.", support: "Work customer requests and internal support cases.", approvals: "Review staff requests. A decision does not execute a financial or account change.", team: "Assign staff modules and manage platform access.", help: "Write and maintain articles for the customer help centre.", activity: "A record of platform access and administrative changes." };
   if (route === "safety") { await safetyFlags(sequence); return; }
   if (route === "api-keys") {
     if (identity.platform_role !== "super_admin") handleAuthorization({ category: "access_denied" });
     else await superadminKeys.list(sequence);
+    return;
+  }
+  if (route === "ai-models") {
+    if (!canManageAiModels()) handleAuthorization({ category: "access_denied" });
+    else AiModelsAdmin.mount($("#main"), { toast, onAuthError: kind => handleAuthorization({ category: kind }) });
     return;
   }
   if (route === "settings") {
@@ -342,7 +361,8 @@ async function render() {
 function details(title, eyebrow, html) {
   const dialog = $("#detail-dialog");
   $("#detail-title").textContent = title; $("#detail-eyebrow").textContent = eyebrow;
-  $("#detail-content").innerHTML = html; dirty = false;
+  $("#detail-content").innerHTML = html;
+  dirty = false;
   if (!dialog.open) { detailOpener = document.activeElement; dialog.showModal(); }
   $("[data-action=close-detail]").focus({ preventScroll: true });
 }
@@ -360,7 +380,8 @@ function confirmAction({ title, description, summary, label, action, reason = tr
   if (mutating) return;
   confirmation = { action, reason };
   $("#confirm-title").textContent = title; $("#confirm-description").textContent = description;
-  $("#confirm-summary").textContent = summary; $("#confirm-submit").textContent = label;
+  $("#confirm-summary").textContent = summary;
+  $("#confirm-submit").textContent = label;
   $("#confirm-submit").className = `button ${danger ? "danger" : "primary"}`;
   $("#reason-field").hidden = !reason; $("#confirm-reason").value = "";
   $("#confirm-reason").removeAttribute("aria-invalid"); $("#confirm-error").textContent = "";
@@ -415,7 +436,7 @@ function permissionsDetail(id) {
     const person = data.platform_admin_user;
     if (!person) throw new Error("Missing staff record");
     detailData = { kind: "permissions", person };
-    details(person.user_full_name || person.user_email || `User ${person.user_id}`, "Team & permissions", `<p class="muted">${esc(person.user_email)}</p><form id="permissions-form" novalidate><div class="field"><label for="staff-role">Platform role</label><select id="staff-role"><option value="admin" ${person.platform_role === "admin" ? "selected" : ""}>Admin</option><option value="super_admin" ${person.platform_role === "super_admin" ? "selected" : ""}>Super Admin</option></select></div><div class="detail-section"><h3>Assigned modules</h3><p>Super Admin receives every module. Admin receives only the modules selected below.</p>${["billing", "support", "customers"].map(key => `<label class="permission-row"><span><strong>${({ billing: "Billing", support: "Help Desk", customers: "Customer Management" })[key]}</strong><p>${({ billing: "View payment records and check stored status.", support: "Work support cases, replies and internal notes.", customers: "View permitted customer summaries." })[key]}</p></span><input class="switch" type="checkbox" id="module-${key}" ${person.platform_role === "super_admin" || person.modules?.[key] ? "checked" : ""} ${person.platform_role === "super_admin" ? "disabled" : ""}></label>`).join("")}</div><p class="field-error" id="permissions-error" role="alert"></p><div class="detail-actions"><button class="button primary" type="submit">Review permission changes</button>${button("close-detail", "Cancel")}</div></form><div class="detail-section"><h3>Account access</h3>${badge(person.is_active ? "active" : "inactive")}<p>Changing staff access does not delete the underlying user.</p>${button("staff-active", person.is_active ? "Deactivate access" : "Activate access", id, `button ${person.is_active ? "danger" : "primary"}`)}</div>`);
+    details(person.user_full_name || person.user_email || `User ${person.user_id}`, "Team & permissions", `<p class="muted">${esc(person.user_email)}</p><form id="permissions-form" novalidate><div class="field"><label for="staff-role">Platform role</label><select id="staff-role"><option value="admin" ${person.platform_role === "admin" ? "selected" : ""}>Admin</option><option value="super_admin" ${person.platform_role === "super_admin" ? "selected" : ""}>Super Admin</option></select></div><div class="detail-section"><h3>Assigned modules</h3><p>Super Admin receives every module. Admin receives only the modules selected below.</p>${STAFF_MODULES.map(({ key, label, description }) => `<label class="permission-row"><span><strong>${esc(label)}</strong><p>${esc(description)}</p></span><input class="switch" type="checkbox" id="module-${key}" ${person.platform_role === "super_admin" || person.modules?.[key] ? "checked" : ""} ${person.platform_role === "super_admin" ? "disabled" : ""}></label>`).join("")}</div><p class="field-error" id="permissions-error" role="alert"></p><div class="detail-actions"><button class="button primary" type="submit">Review permission changes</button>${button("close-detail", "Cancel")}</div></form><div class="detail-section"><h3>Account access</h3>${badge(person.is_active ? "active" : "inactive")}<p>Changing staff access does not delete the underlying user.</p>${button("staff-active", person.is_active ? "Deactivate access" : "Activate access", id, `button ${person.is_active ? "danger" : "primary"}`)}</div>`);
   });
 }
 function historyMessage(item, isNote) { return `<article class="support-message ${isNote ? "private" : ""}"><div><strong>${isNote ? item.redacted_note ? "Internal note · Team only" : "Internal activity · Team only" : "Customer-visible reply"}</strong><span>${esc(date(item.created_at))}</span></div><p>${esc(isNote ? item.redacted_note || titleCase(item.event_type) : item.redacted_body)}</p></article>`; }
@@ -530,7 +551,7 @@ document.addEventListener("click", async event => {
   const control = event.target.closest("[data-action]");
   if (!control || control.disabled || mutating) return;
   const { action, id } = control.dataset, numericId = Number(id);
-  if (action === "logout") { stopKeyRefresh(); identity = null; shell.clearPlatformState(); window.logout(); return; }
+  if (action === "logout") { stopKeyRefresh(); if (window.AiModelsAdmin) AiModelsAdmin.unmount(); identity = null; dirty = false; shell.clearPlatformState(); window.logout(); return; }
   if (!identity) return;
   if (action === "add-key") {
     if (identity.platform_role === "super_admin" && routeInfo().route === "api-keys") superadminKeys.add();
@@ -638,7 +659,7 @@ document.addEventListener("submit", async event => {
   }
   if (form.id === "confirm-form") {
     if (!confirmation) return;
-    if (confirmation.reason && !validate("confirm-reason", "confirm-error", value => value.length >= 3, "Add a reason of at least 3 characters.")) return;
+    if (confirmation.reason && !validate("confirm-reason", "confirm-error", value => value.length >= 3 && value.length <= 500, "Add a reason between 3 and 500 characters.")) return;
     const pending = confirmation, reason = $("#confirm-reason").value.trim();
     await commit(form, "confirm-error", async () => {
       // Release the UI busy flag only after the server mutation inside the action resolves.
@@ -649,8 +670,8 @@ document.addEventListener("submit", async event => {
   }
   if (form.id === "permissions-form") {
     const person = detailData.person, role = $("#staff-role").value;
-    const modules = Object.fromEntries(["billing", "support", "customers"].map(key => [key, role === "super_admin" || $(`#module-${key}`).checked]));
-    confirmAction({ title: "Apply these permissions?", description: role === "super_admin" ? "Super Admin grants full control of platform accounts, permissions, and approval decisions." : "This Admin will have access only to the selected modules. Removed modules become inaccessible immediately.", summary: `${person.user_email || `User ${person.user_id}`} · ${titleCase(role)} · ${Object.keys(modules).filter(key => modules[key]).map(titleCase).join(", ") || "No modules"}`, label: "Apply permissions", action: async reason => { await api.updatePlatformAdminAccess(person.platform_admin_user_id, { platform_role: role, modules, reason }); dirty = false; await permissionsDetail(person.platform_admin_user_id); toast("Permissions updated."); } }); return;
+    const modules = Object.fromEntries(staffModuleKeys.map(key => [key, role === "super_admin" || $(`#module-${key}`).checked]));
+    confirmAction({ title: "Apply these permissions?", description: role === "super_admin" ? "Super Admin grants full control of platform accounts, permissions, and approval decisions." : "This Admin will have access only to the selected modules. Removed modules become inaccessible immediately.", summary: `${person.user_email || `User ${person.user_id}`} · ${titleCase(role)} · ${staffModuleKeys.filter(key => modules[key]).map(key => staffModuleNames[key]).join(", ") || "No modules"}`, label: "Apply permissions", action: async reason => { await api.updatePlatformAdminAccess(person.platform_admin_user_id, { platform_role: role, modules, reason }); dirty = false; await permissionsDetail(person.platform_admin_user_id); toast("Permissions updated."); } }); return;
   }
   if (form.id === "ticket-settings") {
     const id = detailData.ticket.id, selected = $("#ticket-assignee").value;
@@ -704,7 +725,7 @@ document.addEventListener("compositionend", event => { if (event.target.id === "
 document.addEventListener("change", event => {
   if (event.target.id === "status-filter") { setParam("status", event.target.value); render(); }
   if (event.target.closest("#detail-content form")) dirty = true;
-  if (event.target.id === "staff-role") ["billing", "support", "customers"].forEach(key => { const input = $(`#module-${key}`); input.disabled = event.target.value === "super_admin"; if (input.disabled) input.checked = true; });
+  if (event.target.id === "staff-role") staffModuleKeys.forEach(key => { const input = $(`#module-${key}`); if (!input) return; input.disabled = event.target.value === "super_admin"; if (input.disabled) input.checked = true; });
 });
 $("#global-clear").addEventListener("click", () => { $("#global-search").value = ""; $("#global-clear").hidden = true; $("#global-search").focus(); });
 $("#menu-toggle").addEventListener("click", () => menuOpen(!$("#sidebar").classList.contains("open")));
@@ -722,18 +743,20 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && $("#sidebar").classList.contains("open")) { menuOpen(false); $("#menu-toggle").focus(); }
   if (event.key === "/" && !event.target.closest("input,textarea,select,[contenteditable=true]") && !$("#detail-dialog").open) { event.preventDefault(); $("#global-search").focus(); }
 });
+const isAiModelsDirty = () => Boolean(window.AiModelsAdmin && AiModelsAdmin.isDirty());
 window.addEventListener("hashchange", () => {
   const next = location.hash;
   if (mutating) { history.replaceState(null, "", acceptedHash); return; }
-  if (dirty) {
+  const aiDirty = isAiModelsDirty();
+  if (dirty || aiDirty) {
     history.replaceState(null, "", acceptedHash);
-    confirmAction({ title: "Discard changes and leave?", description: "Your unsaved edits will be lost.", summary: $("#detail-title").textContent, label: "Leave page", reason: false, danger: true, action: () => { dirty = false; $("#detail-dialog").close(); location.hash = next; } });
+    confirmAction({ title: "Discard changes and leave?", description: "Your unsaved edits will be lost.", summary: aiDirty ? "Unsaved AI model changes" : $("#detail-title").textContent, label: "Leave page", reason: false, danger: true, action: () => { if (window.AiModelsAdmin) AiModelsAdmin.unmount(); dirty = false; $("#detail-dialog").close(); location.hash = next; } });
     return;
   }
   acceptedHash = next; clearTimeout(searchTimer); ++detailSequence; $("#detail-dialog").close(); menuOpen(false); render();
 });
-window.addEventListener("beforeunload", event => { if (dirty || mutating) { event.preventDefault(); event.returnValue = ""; } });
-window.addEventListener("pagehide", () => { stopKeyRefresh(); identity = null; listData = null; listRows = []; detailData = null; dirty = false; routeSearch.clear(); clearTimeout(searchTimer); $("#global-search").value = ""; $("#global-clear").hidden = true; ++viewSequence; ++detailSequence; $("#detail-dialog").close(); $("#confirm-dialog").close(); });
+window.addEventListener("beforeunload", event => { if (dirty || mutating || isAiModelsDirty()) { event.preventDefault(); event.returnValue = ""; } });
+window.addEventListener("pagehide", () => { stopKeyRefresh(); if (window.AiModelsAdmin) AiModelsAdmin.unmount(); identity = null; listData = null; listRows = []; detailData = null; dirty = false; routeSearch.clear(); clearTimeout(searchTimer); $("#global-search").value = ""; $("#global-clear").hidden = true; ++viewSequence; ++detailSequence; $("#detail-dialog").close(); $("#confirm-dialog").close(); });
 async function authorize() {
   shell.start({ onAuthorized: async current => {
     if (current?.platform_role !== "super_admin") {
@@ -754,7 +777,7 @@ document.addEventListener("visibilitychange", async () => {
     const current = await shell.runRequest("reauthorize", signal => api.getMe({ signal }));
     if (current?.platform_role !== "super_admin") { handleAuthorization({ category: "access_denied" }); return; }
     identity = current;
-  } catch (error) { if (!handleAuthorization(error)) { stopKeyRefresh(); identity = null; shell.clearPlatformState(); shell.handleError({ category: "unavailable" }); } }
+  } catch (error) { if (!handleAuthorization(error)) { stopKeyRefresh(); if (window.AiModelsAdmin) AiModelsAdmin.unmount(); identity = null; shell.clearPlatformState(); shell.handleError({ category: "unavailable" }); } }
 });
 hydrateIcons();
 authorize();

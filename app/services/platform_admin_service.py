@@ -264,11 +264,19 @@ SAFE_AUDIT_METADATA_KEYS = {
 }
 
 
-def _safe_audit_metadata(metadata):
+def _safe_audit_metadata(metadata, action):
     if not isinstance(metadata, dict):
         return {}
     safe = {}
-    for key in SAFE_AUDIT_METADATA_KEYS:
+    keys = SAFE_AUDIT_METADATA_KEYS
+    if action == "ai_models.plan_updated":
+        keys = keys | {"plan", "default", "bots_moved", "reason"}
+        for key in ("added", "removed"):
+            ids = metadata.get(key)
+            if isinstance(ids, list):
+                # A plan has at most six models. The longest allowed ID is 91 characters.
+                safe[key] = [item for item in ids[:6] if isinstance(item, str) and 0 < len(item) <= 91]
+    for key in keys:
         if key not in metadata:
             continue
         value = metadata.get(key)
@@ -289,7 +297,7 @@ def _safe_audit_event_response_row(row):
         "action": row.get("action"),
         "resource_type": row.get("resource_type"),
         "resource_id": row.get("resource_id"),
-        "metadata": _safe_audit_metadata(row.get("metadata")),
+        "metadata": _safe_audit_metadata(row.get("metadata"), row.get("action")),
         "created_at": row.get("created_at"),
     }
 

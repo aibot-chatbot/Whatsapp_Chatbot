@@ -14,7 +14,7 @@ from app.database.platform_admin_repository import (
 logger = logging.getLogger(__name__)
 
 
-PLATFORM_MODULES = ("billing", "support", "customers")
+PLATFORM_MODULES = ("billing", "support", "customers", "ai_models")
 
 
 def platform_access_context(mapping):

@@ -1,3 +1,9 @@
+import logging
+from threading import Lock
+from time import monotonic
+from typing import NamedTuple
+
+
 # Providers listed here will be routed through OpenRouter.
 # Do not include "gemini", "groq", "grok", or "cloudflare" here,
 # because those are used for your old direct API services.
@@ -264,6 +270,101 @@ DEFAULT_PAID_PROVIDER = CLOUDFLARE_PROVIDER
 DEFAULT_PAID_MODEL = CLOUDFLARE_QWEN_MODEL
 
 
+class _Lineup(NamedTuple):
+    choices: dict
+    catalog: dict
+    tiers: dict
+
+
+_CODE_LINEUP = _Lineup(PLAN_CHOICES, MODEL_CATALOG, MODEL_TIER_MAP)
+_lineup = _CODE_LINEUP
+_lineup_lock = Lock()
+_lineup_expires = 0.0
+_lineup_refresh = None
+_LINEUP_TTL = 60
+_LINEUP_RETRY = 5
+
+
+def _build_lineup(rows):
+    overrides = {}
+    for row in sorted(rows, key=lambda r: r["sort_order"]):
+        plan = row["plan_code"]
+        if plan in _PAID_CHOICES:
+            tier = "premium" if plan == "pro" else "standard"
+            overrides.setdefault(plan, []).append(_paid(row["provider"], row["label"], row["model_id"], tier))
+    if not overrides:
+        return _CODE_LINEUP
+
+    paid = {**_PAID_CHOICES, **overrides}
+    memberships = {}
+    for plan, models in paid.items():
+        for model in models:
+            memberships.setdefault(model["value"], []).append(plan)
+    choices = dict(TRIAL_PLAN_MODELS)
+    tiers = dict(MODEL_TIER_MAP)
+    configured = {}
+    for plan, models in paid.items():
+        choices[plan] = tuple(dict(m, plans=memberships[m["value"]]) for m in models)
+        for m in choices[plan]:
+            # A plan-agnostic tier is the lowest paid tier offering this ID.
+            if m["plans"][0] == plan:
+                tiers[m["value"]] = m["tier"]
+            if plan in overrides:
+                configured.setdefault(m["provider"], {}).setdefault(m["value"], m)
+
+    # Provider-only callers prefer configured models; legacy saved IDs remain recognizable.
+    catalog = dict(MODEL_CATALOG)
+    for provider, by_id in configured.items():
+        previous = [m for m in catalog[provider]["models"] if m["value"] not in by_id]
+        catalog[provider] = dict(catalog[provider], models=[*by_id.values(), *previous])
+    return _Lineup(choices, catalog, tiers)
+
+
+def _effective_lineup():
+    global _lineup, _lineup_expires, _lineup_refresh
+    with _lineup_lock:
+        if monotonic() < _lineup_expires or _lineup_refresh is not None:
+            return _lineup
+        refresh = _lineup_refresh = object()
+    try:
+        from app.database.ai_plan_model_repository import list_plan_models
+        updated = _build_lineup(list_plan_models())
+    except Exception as exc:
+        updated = None
+        logging.getLogger(__name__).warning(
+            "Could not refresh AI plan models (%s); retaining the last lineup.", type(exc).__name__)
+    with _lineup_lock:
+        # A save can publish a newer snapshot while the database read is in flight.
+        if _lineup_refresh is refresh:
+            if updated is not None:
+                _lineup = updated
+            _lineup_expires = monotonic() + (_LINEUP_TTL if updated is not None else _LINEUP_RETRY)
+            _lineup_refresh = None
+        return _lineup
+
+
+def refresh_plan_lineup_cache(rows, *, retry_soon=False):
+    global _lineup, _lineup_expires, _lineup_refresh
+    updated = _build_lineup(rows)
+    with _lineup_lock:
+        _lineup = updated
+        _lineup_expires = monotonic() + (_LINEUP_RETRY if retry_soon else _LINEUP_TTL)
+        _lineup_refresh = None
+
+
+def invalidate_plan_lineup_cache():
+    global _lineup_expires, _lineup_refresh
+    with _lineup_lock:
+        _lineup_expires = 0.0
+        _lineup_refresh = None
+
+
+def get_plan_choices(plan_code):
+    if plan_code not in _PAID_CHOICES:
+        return TRIAL_PLAN_MODELS.get(plan_code, ())
+    return _effective_lineup().choices[plan_code]
+
+
 def plan_code_for_policy(policy):
     state = policy.access_state
     if state in ("active_trial", "expired_trial", "free_no_trial"):
@@ -272,29 +373,30 @@ def plan_code_for_policy(policy):
 
 
 def default_model_for_plan(plan_code):
-    models = PLAN_MODELS.get(plan_code, ())
-    return models[0] if models else None
+    models = get_plan_choices(plan_code)
+    return models[0]["value"] if models else None
 
 
 def default_provider_for_plan(plan_code):
-    models = PLAN_CHOICES.get(plan_code)
+    models = get_plan_choices(plan_code)
     return models[0]["provider"] if models else CLOUDFLARE_PROVIDER
 
 
-def plan_target_for(plan_code, current_provider):
+def plan_target_for(plan_code, current_provider, choices=None):
     """Where a bot lands on this plan: its current brand's first model when the plan
     offers that brand (a Claude bot stays on Claude), otherwise the plan default."""
-    same_brand = next((m for m in PLAN_CHOICES.get(plan_code, ())
-                       if m["provider"] == current_provider), None)
-    if same_brand:
-        return same_brand["provider"], same_brand["value"]
-    return default_provider_for_plan(plan_code), default_model_for_plan(plan_code)
+    choices = get_plan_choices(plan_code) if choices is None else choices
+    if not choices:
+        return CLOUDFLARE_PROVIDER, None
+    target = next((m for m in choices if m["provider"] == current_provider), choices[0])
+    return target["provider"], target["value"]
 
 
-def is_plan_selection(plan_code, provider, model):
+def is_plan_selection(plan_code, provider, model, *, choices=None):
     """True when this exact provider and model pair is offered on the plan."""
-    return any(m["provider"] == provider and m["value"] == model
-               for m in PLAN_CHOICES.get(plan_code, ()))
+    if choices is None:
+        choices = get_plan_choices(plan_code)
+    return any(m["provider"] == provider and m["value"] == model for m in choices)
 
 
 def validate_plan_selection(provider, model, policy):
@@ -330,7 +432,7 @@ def validate_cloudflare_selection(provider, model, policy):
 
 def get_models_for_plan(plan_code):
     grouped = {}
-    for m in PLAN_CHOICES.get(plan_code, ()):
+    for m in get_plan_choices(plan_code):
         group = grouped.setdefault(
             m["provider"], {"label": MODEL_CATALOG[m["provider"]]["label"], "models": []})
         group["models"].append(dict(m, access="trial_only" if plan_code == "free" else "paid"))
@@ -338,11 +440,11 @@ def get_models_for_plan(plan_code):
 
 
 def get_model_tier(model_name):
-    return MODEL_TIER_MAP.get(model_name)
+    return _effective_lineup().tiers.get(model_name)
 
 
 def get_model_provider(model_name):
-    for provider_key, config in MODEL_CATALOG.items():
+    for provider_key, config in _effective_lineup().catalog.items():
         for m in config.get('models', []):
             if m.get('value') == model_name:
                 return provider_key
@@ -360,13 +462,17 @@ def same_tier_fallback(model_name):
     Same tier, on OpenRouter, and offered by every plan that offers the primary, so a retry can
     never leave the Client's plan, move up a tier or switch route.
     """
-    tier = get_model_tier(model_name)
-    plans = [[m["value"] for m in models] for models in OPENROUTER_PLAN_MODELS.values()
-             if any(m["value"] == model_name for m in models)]
+    lineup = _effective_lineup()
+    tier = lineup.tiers.get(model_name)
+    plans = []
+    for plan in _PAID_CHOICES:
+        available = [m["value"] for m in lineup.choices[plan] if m["provider"] in OPENROUTER_PROVIDER_KEYS]
+        if model_name in available:
+            plans.append(available)
     if tier is None or not plans:
         return None
     return next((value for value in plans[0]
-                 if value != model_name and get_model_tier(value) == tier and is_openrouter_model(value)
+                 if value != model_name and lineup.tiers.get(value) == tier
                  and all(value in plan for plan in plans)), None)
 
 
@@ -393,7 +499,7 @@ def validate_provider_model_pair(provider, model_name):
 
 
 def get_default_model(provider):
-    provider_config = MODEL_CATALOG.get(provider)
+    provider_config = _effective_lineup().catalog.get(provider)
 
     if not provider_config:
         return None
@@ -411,7 +517,7 @@ def is_valid_provider(provider):
 
 
 def is_valid_model(provider, model_name):
-    provider_config = MODEL_CATALOG.get(provider)
+    provider_config = _effective_lineup().catalog.get(provider)
 
     if not provider_config:
         return False

@@ -18,7 +18,7 @@ from app.database import platform_admin_repository
 
 def mapping(role="admin", **grants):
     return {"id": 3, "user_id": 7, "is_active": True, "platform_role": role,
-            "modules": {name: grants.get(name, False) for name in ("billing", "support", "customers")}}
+            "modules": {name: grants.get(name, False) for name in ("billing", "support", "customers", "ai_models")}}
 
 
 @pytest.fixture
@@ -43,7 +43,9 @@ def test_unmapped_revoked_and_unknown_role_fail_closed(value):
 
 def test_exact_boolean_grants_and_super_full_control():
     value = mapping(billing=True, support="true", customers=1)
-    assert platform_access_context(value)["modules"] == {"billing": True, "support": False, "customers": False}
+    assert platform_access_context(value)["modules"] == {
+        "billing": True, "support": False, "customers": False, "ai_models": False,
+    }
     assert all(platform_access_context(mapping("super_admin"))["modules"].values())
 
 

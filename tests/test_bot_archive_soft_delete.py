@@ -237,6 +237,7 @@ class TestBotArchiveSoftDelete(unittest.TestCase):
 
     def test_restore_archived_bot_restores_after_limit_check(self):
         from app.services import bot_service
+        from app.services.ai_access_policy import AIAccessPolicy
 
         with patch.object(
             bot_service,
@@ -246,6 +247,8 @@ class TestBotArchiveSoftDelete(unittest.TestCase):
             "app.services.billing_guard.can_create_chatbot",
             return_value=True,
         ) as mock_limit, patch.object(
+            bot_service, "resolve_ai_access", return_value=AIAccessPolicy(access_state="active_trial"),
+        ), patch.object(
             bot_service,
             "restore_bot",
             return_value={"id": 7, "status": "active"},
@@ -256,6 +259,39 @@ class TestBotArchiveSoftDelete(unittest.TestCase):
         mock_get.assert_called_once_with(7, 42, include_archived=True)
         mock_limit.assert_called_once_with(42)
         mock_restore.assert_called_once_with(7, 42)
+
+    def test_paid_restore_uses_scoped_rpc_even_with_warm_stale_lineup(self):
+        from app.database import bot_repository
+        from app.services import bot_service, model_catalog
+        from app.services.ai_access_policy import AIAccessPolicy
+
+        stale = model_catalog._build_lineup([
+            {"plan_code": "essential", "sort_order": 0, "provider": "google",
+             "model_id": "google/removed", "label": "Removed"},
+        ])
+        cases = [
+            ("google", "google/removed", "google", "google/gemini-3.8-flash"),
+            ("anthropic", "anthropic/removed", "openai", "openai/gpt-6-luna"),
+            ("openai", "openai/gpt-6-luna", "openai", "openai/gpt-6-luna"),
+        ]
+        with patch.multiple(model_catalog, _lineup=stale, _lineup_expires=float("inf")), \
+             patch("app.services.billing_guard.can_create_chatbot"), \
+             patch.object(bot_service, "resolve_ai_access",
+                          return_value=AIAccessPolicy(access_state="essential")):
+            self.assertTrue(model_catalog.is_plan_selection("essential", "google", "google/removed"))
+            for provider, saved_model, fallback_provider, fallback_model in cases:
+                archived = {"status": "archived", "ai_provider": provider, "model_name": saved_model}
+                active = {"id": 7, "status": "active", "model_name": "google/current"}
+                remote = _RpcSupabase([active])
+                with self.subTest(saved_model=saved_model), \
+                     patch.object(bot_service, "get_bot_by_id", return_value=archived), \
+                     patch.object(bot_repository, "supabase", remote):
+                    restored = bot_service.restore_archived_bot(7, 42)
+                    self.assertEqual(restored, active)
+                    self.assertEqual(remote.rpc_calls, [("restore_paid_plan_bot", {
+                        "p_bot_id": 7, "p_company_id": 42, "p_plan": "essential",
+                        "p_fallback_provider": fallback_provider, "p_fallback_model": fallback_model,
+                    })])
 
     def test_chatbot_usage_count_excludes_archived_bots(self):
         from app.database import billing_usage_repository

@@ -12,17 +12,22 @@ from app.database.bot_repository import (
     update_bot,
     archive_bot,
     restore_bot,
+    restore_paid_plan_bot,
     permanently_delete_archived_chatbot_rpc,
 )
 
 from app.services.model_catalog import (
+    PLAN_CHOICES,
     default_provider_for_plan,
     default_model_for_plan,
+    is_plan_selection,
     plan_code_for_policy,
+    plan_target_for,
     validate_plan_selection,
 )
 from app.services.ai_access_policy import resolve_ai_access, ROUTE_CLOUDFLARE, ROUTE_DIRECT_DEEPSEEK, ROUTE_OPENROUTER
 from app.services.profile_service import get_tones_for_chatbots
+from app.services.subscription_term_pricing import PAID_PLAN_CODES
 
 #: Key the API exposes for the tone that actually reaches the model. Kept
 #: distinct from the legacy ``tone`` column on ``chatbots``, which nothing in
@@ -224,7 +229,16 @@ def restore_archived_bot(bot_id, company_id):
     from app.services.billing_guard import can_create_chatbot
     can_create_chatbot(company_id)
 
-    restored_bot = restore_bot(bot_id, company_id)
+    plan = plan_code_for_policy(resolve_ai_access(company_id))
+    if plan in PAID_PLAN_CODES:
+        # The RPC checks configured rows under the lineup-save lock. An unconfigured plan uses this fallback.
+        provider, model = existing_bot.get("ai_provider"), existing_bot.get("model_name")
+        code_choices = PLAN_CHOICES[plan]
+        if not is_plan_selection(plan, provider, model, choices=code_choices):
+            provider, model = plan_target_for(plan, provider, choices=code_choices)
+        restored_bot = restore_paid_plan_bot(bot_id, company_id, plan, provider, model)
+    else:
+        restored_bot = restore_bot(bot_id, company_id)
 
     if not restored_bot:
         raise ValueError("Archived bot not found")

@@ -153,7 +153,7 @@ def set_staff_access(mapping_id, payload, mapping):
         _error(400, "invalid_platform_role", "Choose a valid platform role.")
     modules = payload["modules"]
     if not isinstance(modules, dict) or set(modules) != set(PLATFORM_MODULES) or any(type(v) is not bool for v in modules.values()):
-        _error(400, "invalid_modules", "All three module grants must be booleans.")
+        _error(400, "invalid_modules", "Every module grant must be supplied as a boolean.")
     reason = _text(payload["reason"], "reason", 2000)
     if mapping_id == actor_id and payload["platform_role"] != "super_admin":
         _error(403, "self_demotion_denied", "You cannot remove your own Super Admin access.")

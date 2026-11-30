@@ -287,6 +287,11 @@ class PlatformAdminRouteTests(unittest.TestCase):
             # blueprint that is not a support case or an admin mapping.
             "/api/platform-admin/help/articles",
             "/api/platform-admin/help/articles/<int:article_id>",
+            # AI Model Management: per-plan model lineup (module ai_models).
+            "/api/platform-admin/ai-models/plans",
+            "/api/platform-admin/ai-models/openrouter-catalog",
+            "/api/platform-admin/ai-models/plans/<plan_code>/preview",
+            "/api/platform-admin/ai-models/plans/<plan_code>",
         })
         methods = {}
         for rule in rules:
@@ -304,7 +309,10 @@ class PlatformAdminRouteTests(unittest.TestCase):
             and "/help/articles" not in key
             and not key.endswith("/suspend")
             and not key.endswith("/restore")
+            and not key.startswith("/api/platform-admin/ai-models/plans/<plan_code>")
         ))
+        self.assertEqual(methods["/api/platform-admin/ai-models/plans/<plan_code>/preview"], {"POST"})
+        self.assertEqual(methods["/api/platform-admin/ai-models/plans/<plan_code>"], {"PUT"})
         self.assertEqual(methods["/api/platform-admin/help/articles"], {"GET", "POST"})
         self.assertEqual(methods["/api/platform-admin/openrouter-keys"], {"GET", "POST"})
         self.assertEqual(methods["/api/platform-admin/openrouter-keys/<int:key_id>/replace"], {"POST"})
@@ -339,7 +347,7 @@ class PlatformAdminRouteTests(unittest.TestCase):
             rule for rule in self.app.url_map.iter_rules()
             if rule.rule.startswith("/api/platform-admin")
         ]
-        self.assertEqual(len(rules), 50)
+        self.assertEqual(len(rules), 54)
         for rule in rules:
             path = (
                 rule.rule.replace("<int:company_id>", "2")

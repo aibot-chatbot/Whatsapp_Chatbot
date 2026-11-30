@@ -27,9 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 load_dotenv()
 
 from app.database.bot_repository import get_all_bots  # noqa: E402  (must follow load_dotenv)
-from app.database.company_subscription_repository import get_company_subscription  # noqa: E402
+from app.database.ai_plan_model_repository import company_plan_codes  # noqa: E402
 from app.database.db import supabase  # noqa: E402
-from app.database.subscription_plan_repository import get_plan_by_id  # noqa: E402
 from app.services.billing_service import convert_trial_ai_configuration  # noqa: E402
 from app.services.model_catalog import (  # noqa: E402
     OPENROUTER_PLAN_MODELS, is_plan_selection, plan_target_for,
@@ -50,9 +49,7 @@ def company_ids_with_bots() -> list[int]:
 
 
 def paid_plan_code(company_id: int) -> str | None:
-    subscription = get_company_subscription(company_id)
-    plan = get_plan_by_id(subscription.get("plan_id")) if subscription else None
-    code = ((plan or {}).get("code") or "").strip().lower()
+    code = company_plan_codes([company_id]).get(company_id)
     return code if code in OPENROUTER_PLAN_MODELS else None
 
 
